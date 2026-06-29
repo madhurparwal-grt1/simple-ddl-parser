@@ -4,11 +4,6 @@ from typing import Callable, Dict, List, Optional
 from simple_ddl_parser.output.base_data import BaseData
 
 
-def update_bigquery_output(statement: dict) -> dict:
-    if statement.get("schema") or statement.get("sequences"):
-        statement["dataset"] = statement["schema"]
-        del statement["schema"]
-    return statement
 
 
 def dialects_clean_up(output_mode: str, table_data) -> Dict:
@@ -23,24 +18,11 @@ def dialects_clean_up(output_mode: str, table_data) -> Dict:
 def dialect(name: str) -> Callable:
     new_metadata = {"output_modes": [name]}
 
-    def wrapper(cls):
-        cls.__d_name__ = name
-        for key, value in cls.__dict__.items():
-            if isinstance(value, Field):
-                metadata = value.metadata.copy()
-                if "output_modes" in metadata:
-                    metadata["output_modes"].extend(new_metadata["output_modes"])
-                else:
-                    metadata.update(new_metadata)
-                value.metadata = metadata
-                setattr(cls, key, value)
-        return cls
 
     return wrapper
 
 
 class Dialect(BaseData):
-    """abstract class to implement Dialect"""
 
     def post_process(self) -> None:
         pass
@@ -49,7 +31,6 @@ class Dialect(BaseData):
 @dataclass
 @dialect(name="redshift")
 class Redshift(Dialect):
-    # create external https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_EXTERNAL_TABLE.html
     sortkey: Optional[dict] = field(
         default_factory=lambda: {"type": None, "keys": []},
     )
@@ -63,18 +44,7 @@ class Redshift(Dialect):
         default=None,
     )
 
-    def add_additional_keys_in_column_redshift(self, column_data: Dict) -> Dict:
-        column_data["encode"] = column_data.get("encode", None)
-        if column_data.get("distkey"):
-            self.distkey = column_data["name"]
-            del column_data["distkey"]
-        return column_data
 
-    def post_process(self) -> None:
-        for column in self.columns:
-            column = self.add_additional_keys_in_column_redshift(column)
-            if self.encode:
-                column["encode"] = column["encode"] or self.encode
 
 
 @dataclass
@@ -96,16 +66,6 @@ class MySQL(Dialect):
         default=None, metadata={"exclude_if_not_provided": True}
     )
 
-    def post_process(self) -> None:
-        character = None
-        if self.table_properties:
-            character = self.table_properties.pop("character", None)
-            if character is None:
-                character = self.table_properties.pop("charset", None)
-        if character and not self.default_charset:
-            self.default_charset = character
-            if isinstance(self.init_data, dict):
-                self.init_data["default_charset"] = character
 
 
 @dataclass
@@ -116,20 +76,7 @@ class BigQuery(Dialect):
         default=None, metadata={"exclude_if_not_provided": True}
     )
 
-    @staticmethod
-    def prepare_ref_statement(ref_statement: Dict):
-        ref_statement["dataset"] = ref_statement["schema"]
-        del ref_statement["schema"]
 
-    def to_dict(self):
-        output = {}
-        for key, value in self.__dict__.items():
-            if key == "schema":
-                continue
-            if self.filter_out_output(key) is True:
-                name = self.get_alias_if_exists(key)
-                output[name] = value
-        return output
 
 
 @dataclass
@@ -182,7 +129,6 @@ class IbmDB2(Dialect):
 @dataclass
 @dialect(name="postgres")
 class PostgreSQL(Dialect):
-    # todo: https://www.postgresql.org/docs/current/sql-createtable.html
     partition_by: Optional[str] = field(
         default=None, metadata={"exclude_if_not_provided": True}
     )
@@ -194,7 +140,6 @@ class PostgreSQL(Dialect):
 @dataclass
 @dialect(name="oracle")
 class Oracle(Dialect):
-    # https://oracle-base.com/articles/8i/index-organized-tables
 
     is_global: Optional[bool] = field(default=False)
     organization_index: Optional[bool] = field(
@@ -204,14 +149,7 @@ class Oracle(Dialect):
         default_factory=dict, metadata={"exclude_if_not_provided": True}
     )
 
-    def post_process(self) -> None:
-        for column in self.get("columns", []):
-            column = self.add_additional_oracle_keys_in_column(column)
 
-    @staticmethod
-    def add_additional_oracle_keys_in_column(column_data: Dict) -> Dict:
-        column_data.update({"encrypt": None})
-        return column_data
 
 
 @dataclass
@@ -235,7 +173,6 @@ class HQL(Dialect):
 @dataclass
 @dialect(name="snowflake")
 class Snowflake(Dialect):
-    # create external https://docs.snowflake.com/en/sql-reference/sql/create-external-table
     primary_key_enforced: Optional[bool] = field(
         default=None,
     )
@@ -273,7 +210,6 @@ def add_dialects(dialects: List[Dialect]) -> List[str]:
 
 @dataclass
 class CommonDialectsFieldsMixin(Dialect):
-    """base fields & mixed between dialects"""
 
     temp: Optional[bool] = field(
         default=False,

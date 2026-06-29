@@ -16,9 +16,7 @@ from simple_ddl_parser.utils import (
     normalize_name,
 )
 
-# open comment
 OP_COM = "/*"
-# close comment
 CL_COM = "*/"
 
 IN_COM = "--"
@@ -63,40 +61,9 @@ DROP_VIEW_RE = re.compile(
 )
 
 
-def set_logging_config(
-    log_level: Union[str, int], log_file: Optional[str] = None
-) -> None:
-    if log_file:
-        logging.basicConfig(
-            level=log_level,
-            filename=log_file,
-            filemode="w",
-            format="%(filename)10s:%(lineno)4d:%(message)s",
-        )
-    else:
-        logging.basicConfig(
-            level=log_level,
-            format="%(filename)10s:%(lineno)4d:%(message)s",
-        )
 
 
 class Parser:
-    """
-    Base class for a lexer/parser that has the rules defined as methods
-
-        It could not be loaded or called without Subclass,
-
-        for example: DDLParser
-
-        Subclass must include tokens for parser and rules
-
-    This class contains logic for lines pre-processing before passing them to lexx&yacc parser:
-
-        - clean up
-        - catch comments
-        - catch statements like 'SET' (they are not parsed by parser)
-        - etc
-    """
 
     INNER_TYPE_COMMENT_PREFIX = "SDP_INNER_TYPE_COMMENT_"
 
@@ -158,7 +125,6 @@ class Parser:
         self.comments = []
         self.statement_inline_comments = []
 
-        # self.comma_only_str = re.compile(r"((\')|(' ))+(,)((\')|( '))+\B")
         self.equal_without_space = re.compile(r"(\b)=")
         self.in_comment = re.compile(r"((\")|(\'))+(.)*(--)+(.)*((\")|(\'))+")
         self.set_statement = re.compile(r"SET ")
@@ -175,67 +141,7 @@ class Parser:
             ]
         ]
 
-    def normalize_inner_type_comments(self, content: str) -> str:
-        result = []
-        angle_depth = 0
-        idx = 0
-        comment_idx = 0
 
-        while idx < len(content):
-            char = content[idx]
-            if char == "<":
-                angle_depth += 1
-                result.append(char)
-                idx += 1
-                continue
-            if char == ">":
-                angle_depth = max(0, angle_depth - 1)
-                result.append(char)
-                idx += 1
-                continue
-            if (
-                angle_depth
-                and content[idx : idx + 7].upper() == "COMMENT"
-                and (idx == 0 or not content[idx - 1].isalnum())
-            ):
-                end_idx = idx + 7
-                while end_idx < len(content) and content[end_idx].isspace():
-                    end_idx += 1
-                if end_idx < len(content) and content[end_idx] == "'":
-                    string_end = end_idx + 1
-                    while string_end < len(content):
-                        if content[string_end] == "'" and (
-                            string_end + 1 >= len(content)
-                            or content[string_end + 1] != "'"
-                        ):
-                            break
-                        if (
-                            content[string_end] == "'"
-                            and string_end + 1 < len(content)
-                            and content[string_end + 1] == "'"
-                        ):
-                            string_end += 2
-                            continue
-                        string_end += 1
-                    if string_end < len(content):
-                        placeholder = f"{self.INNER_TYPE_COMMENT_PREFIX}{comment_idx}"
-                        self.inner_type_comments[placeholder] = content[
-                            idx : string_end + 1
-                        ]
-                        result.append(placeholder)
-                        comment_idx += 1
-                        idx = string_end + 1
-                        continue
-
-            result.append(char)
-            idx += 1
-
-        return "".join(result)
-
-    def restore_inner_type_comments(self, value: str) -> str:
-        for placeholder, comment in self.inner_type_comments.items():
-            value = value.replace(placeholder, comment)
-        return value
 
     def catch_comment_or_process_line(self) -> str:
         if self.multi_line_comment:
@@ -255,7 +161,6 @@ class Parser:
         return self.process_inline_comments()
 
     def pre_process_line(self) -> None:
-        # self.line = self.comma_only_str.sub("_ddl_parser_comma_only_str", self.line)
         self.line = self.equal_without_space.sub(" = ", self.line)
         self.line = UNNAMED_TABLE_KEY_RE.sub(r"\1INDEX", self.line, count=1)
         code_line = self.catch_comment_or_process_line()
@@ -360,10 +265,8 @@ class Parser:
 
     def pre_process_data(self, data):
         data = cast(str, data.decode("utf-8"))
-        # todo: not sure how to workaround ',' normal way
         if "input.regex" in data:
             data = self.process_regex_input(data)
-        # Process the string character by character to handle quoted sections
         result = []
         in_quote = False
         in_line_comment = False
@@ -371,7 +274,6 @@ class Parser:
         i = 0
         symbol_spacing_map = {",", "(", ")"}
 
-        # Special handling for odd number of single quotes
         if data.count("'") % 2 != 0:
             data = data.replace("\\'", "pars_m_single")
 
@@ -411,30 +313,24 @@ class Parser:
                 i += 1
                 continue
 
-            # Handle quote start/end
             if char == "'":
                 in_quote = not in_quote
                 result.append(char)
 
-            # Handle line feeds in quotes
             elif in_quote and startswith("\\n"):
                 result.append(LF_IN_QUOTE)
                 i += 1
 
-            # Handle equal sign in quotes
             elif in_quote and char == "=":
                 result.append("\\03d")
 
-            # Handle special unicode quotes
             elif not in_quote and (startswith(r"\u2018") or startswith(r"\u2019")):
                 result.append("'")
                 i += 5
 
-            # Handle symbols that need spacing
             elif not in_quote and char in symbol_spacing_map:
                 result.append(f" {char} ")
 
-            # Keep all other characters as-is
             else:
                 result.append(char)
 
@@ -695,12 +591,10 @@ class Parser:
     ) -> Tuple[Optional[str], bool]:
         self.pre_process_line()
 
-        # Remove whitespace, while preserving newlines in quotes
         self.line = self.line.strip().replace("\n", "").replace("\t", "")
         self.skip = self.check_line_on_skip_words()
 
         self.parse_set_statement()
-        # to avoid issues when comma or parath are glued to column name
         self.check_new_statement_start(self.line)
 
         final_line = self.line.endswith(";") and not self.set_was_in_line
@@ -708,10 +602,8 @@ class Parser:
         self.add_line_to_statement()
 
         if (final_line or self.new_statement) and self.statement:
-            # end of sql operation, remove ; from end of line
             self.statement = self.statement[:-1]
         elif last_line and not self.skip:
-            # continue combine lines in one massive
             return
 
         self.set_default_flags_in_lexer()
@@ -728,14 +620,6 @@ class Parser:
             self.statement = None
             self.statement_inline_comments = []
 
-    @staticmethod
-    def normalize_generated_always_identity(statement: str) -> str:
-        return re.sub(
-            r"GENERATED\s+ALWAYS\s+AS\s+IDENTITY\s*\(",
-            "GENERATED BY DEFAULT AS IDENTITY(",
-            statement,
-            flags=re.IGNORECASE,
-        )
 
     @staticmethod
     def restore_generated_always_identity(statement: Dict) -> None:
@@ -927,7 +811,6 @@ class Parser:
             self.tables = apply_custom_output_schema(custom_output_schema, self.tables)
         if dump:
             if file_path:
-                # if we run parse from one file - save same way to one file
                 dump_data_to_file(
                     os.path.basename(file_path).split(".")[0], dump_path, self.tables
                 )
